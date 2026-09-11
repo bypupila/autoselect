@@ -19,11 +19,17 @@ const DEFAULT_SETTINGS = {
   copyOnDoubleClick: true,
   blacklist: [],
   copyCount: 0,
+  copySuccessCount: 0,
 };
 
 const COPY_NOTIFICATION_ID = "autoselect-pro-copy";
 const COPY_NOTIFICATION_COOLDOWN_MS = 1200;
+const ANALYTICS_QUEUE_KEY = "analyticsQueue";
+const ANALYTICS_QUEUE_LIMIT = 200;
 let lastCopyNotificationAt = 0;
+let copySuccessWrite = Promise.resolve();
+let analyticsQueueWrite = Promise.resolve();
+let analyticsFlushPromise = null;
 
 const DEFAULT_BILLING = {
   plan: "free", // free | trial | lifetime_pro | annual_pro
@@ -49,16 +55,10 @@ const DEFAULT_BILLING = {
 };
 
 const DEFAULT_APP_CONFIG = {
-  apiBaseUrl: "https://autoselect.bypupila.com",
-  privacyUrl: "https://autoselect.bypupila.com/privacy",
-  termsUrl: "https://autoselect.bypupila.com/terms",
+  apiBaseUrl: "https://autoselect-pro.vercel.app",
+  privacyUrl: "https://autoselect-pro.vercel.app/privacy",
+  termsUrl: "https://autoselect-pro.vercel.app/terms",
   earlyBirdEndsAt: "2026-06-15T03:00:00.000Z",
-  analytics: {
-    ga4MeasurementId: "G-NSVS9FVVG8",
-    ga4ApiSecret: "",
-    enabled: true,
-    debug: false,
-  },
   checkoutLinks: {
     earlyBird: "",
     lifetime: "",
@@ -67,15 +67,15 @@ const DEFAULT_APP_CONFIG = {
 };
 
 const PRO_PRODUCT_IDS = new Set([
-  "9eb268f3-6eee-4db5-b18b-7f5e0117390a",
-  "7c1c1a25-d33c-4cb7-9d59-50fe052edcd2",
-  "91dfd8e7-f159-48f0-a85f-16270cff047a",
+  "77f8ec01-86cd-4c6b-b2f1-6a7306252db1",
+  "d12180a1-e25a-40de-b707-d45a947ca517",
+  "898d96cc-edfe-4aad-91c4-e2c5f2eaa6f3",
 ]);
 
 const PRO_PRICE_IDS = new Set([
-  "fbabdd44-6923-48c9-ae35-b665cc97cca0",
-  "d0a9dbb9-a230-430a-9bce-4c71d63bb988",
-  "7aca868a-107f-4411-b41d-4372ebc83547",
+  "2c5b0989-8cdd-45fd-b3db-013cb6b3384e",
+  "3b97053c-0270-4ee3-b5a0-2ea835765bd5",
+  "480b7914-fc6c-48a5-a7b8-da6aa94cc846",
 ]);
 
 function getDayKey() {
@@ -99,11 +99,26 @@ async function setSyncSettings(settings) {
   await chrome.storage.sync.set(settings);
 }
 
+function recordCopySuccess() {
+  const next = copySuccessWrite.then(async () => {
+    const settings = await getSyncSettings();
+    settings.copySuccessCount = (settings.copySuccessCount || 0) + 1;
+    await setSyncSettings(settings);
+  });
+  copySuccessWrite = next.catch(() => {});
+  return next;
+}
+
 async function getLocalState() {
   const { billingState, appConfig } = await chrome.storage.local.get([
     "billingState",
     "appConfig",
   ]);
+  const storedApiBaseUrl = sanitizeExternalUrl(appConfig?.apiBaseUrl, { allowLocalhost: true });
+  const storedPrivacyUrl = sanitizeExternalUrl(appConfig?.privacyUrl);
+  const storedTermsUrl = sanitizeExternalUrl(appConfig?.termsUrl);
+  const shouldMigrateLegacyBackend =
+    storedApiBaseUrl === "https://autoselect.bypupila.com";
   const merged = {
     ...DEFAULT_BILLING,
     ...billingState,
@@ -122,10 +137,19 @@ async function getLocalState() {
     appConfig: {
       ...DEFAULT_APP_CONFIG,
       ...(appConfig || {}),
-      analytics: {
-        ...DEFAULT_APP_CONFIG.analytics,
-        ...(appConfig?.analytics || {}),
-      },
+      ...(shouldMigrateLegacyBackend
+        ? {
+            apiBaseUrl: DEFAULT_APP_CONFIG.apiBaseUrl,
+            privacyUrl:
+              storedPrivacyUrl === "https://autoselect.bypupila.com/privacy"
+                ? DEFAULT_APP_CONFIG.privacyUrl
+                : appConfig?.privacyUrl || DEFAULT_APP_CONFIG.privacyUrl,
+            termsUrl:
+              storedTermsUrl === "https://autoselect.bypupila.com/terms"
+                ? DEFAULT_APP_CONFIG.termsUrl
+                : appConfig?.termsUrl || DEFAULT_APP_CONFIG.termsUrl,
+          }
+        : {}),
       checkoutLinks: {
         ...DEFAULT_APP_CONFIG.checkoutLinks,
         ...(appConfig?.checkoutLinks || {}),
@@ -230,6 +254,109 @@ function sanitizeExternalUrl(value, { allowLocalhost = false } = {}) {
   return "";
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 8000) {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function getAnalyticsSessionId() {
+  const now = Date.now();
+  const { analyticsSession } = await chrome.storage.local.get("analyticsSession");
+  const isExpired =
+    !analyticsSession?.id ||
+    !analyticsSession?.lastEventAt ||
+    now - analyticsSession.lastEventAt > 30 * 60 * 1000;
+  const session = isExpired
+    ? { id: String(Math.floor(now / 1000)), lastEventAt: now }
+    : { ...analyticsSession, lastEventAt: now };
+  await chrome.storage.local.set({ analyticsSession: session });
+  return session.id;
+}
+
+function generateAnalyticsEventId() {
+  const uuid = globalThis.crypto?.randomUUID?.();
+  return `asp_evt_${Date.now()}_${uuid || Math.random().toString(36).slice(2, 12)}`;
+}
+
+function withAnalyticsQueueLock(task) {
+  const next = analyticsQueueWrite.then(task, task);
+  analyticsQueueWrite = next.catch(() => {});
+  return next;
+}
+
+async function enqueueAnalyticsPayload(payload) {
+  return withAnalyticsQueueLock(async () => {
+    const stored = await chrome.storage.local.get(ANALYTICS_QUEUE_KEY);
+    const queue = Array.isArray(stored[ANALYTICS_QUEUE_KEY])
+      ? stored[ANALYTICS_QUEUE_KEY]
+      : [];
+    const next = queue.filter((item) => item?.event_id !== payload.event_id);
+    next.push(payload);
+    await chrome.storage.local.set({
+      [ANALYTICS_QUEUE_KEY]: next.slice(-ANALYTICS_QUEUE_LIMIT),
+    });
+    return true;
+  }).catch(() => false);
+}
+
+async function removeAnalyticsPayload(eventId) {
+  return withAnalyticsQueueLock(async () => {
+    const stored = await chrome.storage.local.get(ANALYTICS_QUEUE_KEY);
+    const queue = Array.isArray(stored[ANALYTICS_QUEUE_KEY])
+      ? stored[ANALYTICS_QUEUE_KEY]
+      : [];
+    const next = queue.filter((item) => item?.event_id !== eventId);
+    if (next.length !== queue.length) {
+      await chrome.storage.local.set({ [ANALYTICS_QUEUE_KEY]: next });
+    }
+  }).catch(() => {});
+}
+
+async function sendAnalyticsPayload(payload, apiBaseUrl) {
+  try {
+    const response = await fetchWithTimeout(`${apiBaseUrl}/api/event`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }, 5000);
+    if (response.ok) return { ok: true, retryable: false };
+    return {
+      ok: false,
+      retryable: response.status === 408 || response.status === 429 || response.status >= 500,
+    };
+  } catch {
+    return { ok: false, retryable: true };
+  }
+}
+
+async function flushAnalyticsQueue() {
+  if (analyticsFlushPromise) return analyticsFlushPromise;
+  analyticsFlushPromise = (async () => {
+    const { appConfig } = await getLocalState();
+    if (!appConfig.apiBaseUrl) return;
+    const stored = await chrome.storage.local.get(ANALYTICS_QUEUE_KEY);
+    const queue = Array.isArray(stored[ANALYTICS_QUEUE_KEY])
+      ? stored[ANALYTICS_QUEUE_KEY].slice(0, 20)
+      : [];
+    for (const payload of queue) {
+      const result = await sendAnalyticsPayload(payload, appConfig.apiBaseUrl);
+      if (!result.ok) {
+        if (!result.retryable) await removeAnalyticsPayload(payload.event_id);
+        break;
+      }
+      await removeAnalyticsPayload(payload.event_id);
+    }
+  })().catch(() => {}).finally(() => {
+    analyticsFlushPromise = null;
+  });
+  return analyticsFlushPromise;
+}
+
 function canInjectIntoUrl(url) {
   if (!url) return false;
   const lower = String(url).toLowerCase();
@@ -258,127 +385,41 @@ async function injectContentScriptIntoOpenTabs() {
   await Promise.all(tasks);
 }
 
-function sanitizeGaMeasurementId(value) {
-  if (!value) return "";
-  const normalized = String(value).trim().toUpperCase();
-  return /^G-[A-Z0-9]+$/.test(normalized) ? normalized : "";
-}
-
-function sanitizeGaApiSecret(value) {
-  if (!value) return "";
-  return String(value).trim();
-}
-
-const GA_SESSION_TIMEOUT_MS = 30 * 60 * 1000;
-
-async function getGaSessionInfo() {
-  const now = Date.now();
-  const { gaSession } = await chrome.storage.local.get("gaSession");
-  const previousLastEventAt = gaSession?.lastEventAt ?? now;
-  const isExpired =
-    !gaSession?.id ||
-    !gaSession?.lastEventAt ||
-    now - gaSession.lastEventAt > GA_SESSION_TIMEOUT_MS;
-
-  const session = isExpired
-    ? { id: String(Math.floor(now / 1000)), startedAt: now, lastEventAt: now }
-    : { ...gaSession, lastEventAt: now };
-
-  await chrome.storage.local.set({ gaSession: session });
-
-  const engagementTimeMsec = Math.max(1, Math.min(60000, now - previousLastEventAt));
-  return { sessionId: session.id, engagementTimeMsec };
-}
-
-function mapToGaEventName(eventType) {
-  if (eventType === "page_view") return "page_view";
-  return String(eventType || "extension_event")
-    .toLowerCase()
-    .replace(/[^a-z0-9_]/g, "_")
-    .replace(/^([^a-z])/, "e_$1")
-    .slice(0, 40);
-}
-
-async function postGaEvent(eventType, metadata = {}) {
-  const { billingState, appConfig } = await getLocalState();
-  const analytics = appConfig.analytics || {};
-  if (analytics.enabled === false) return;
-
-  const measurementId = sanitizeGaMeasurementId(analytics.ga4MeasurementId);
-  const apiSecret = sanitizeGaApiSecret(analytics.ga4ApiSecret);
-  if (!measurementId || !apiSecret) return;
-
-  const { sessionId, engagementTimeMsec } = await getGaSessionInfo();
-  const eventName = mapToGaEventName(eventType);
-  const {
-    pageTitle,
-    pageLocation,
-    pagePath,
-    reason,
-    context,
-    ...restMetadata
-  } = metadata || {};
-
-  const eventParams = {
-    session_id: sessionId,
-    engagement_time_msec: engagementTimeMsec,
-    app_name: "AutoSelect Pro",
-    extension_version: chrome.runtime.getManifest().version,
-    plan_type: billingState.plan,
-    context: context || "extension",
-    ...(reason ? { reason } : {}),
-    ...(eventName === "page_view"
-      ? {
-          page_title: pageTitle || "Extension page",
-          page_location: pageLocation || `chrome-extension://${chrome.runtime.id}/`,
-          ...(pagePath ? { page_path: pagePath } : {}),
-        }
-      : {}),
-    ...Object.fromEntries(
-      Object.entries(restMetadata).filter(
-        ([key, value]) => typeof key === "string" && key.length <= 40 && value != null
-      )
-    ),
-  };
-
-  const endpoint = analytics.debug
-    ? "https://www.google-analytics.com/debug/mp/collect"
-    : "https://www.google-analytics.com/mp/collect";
-  const url = `${endpoint}?measurement_id=${encodeURIComponent(measurementId)}&api_secret=${encodeURIComponent(apiSecret)}`;
-
-  try {
-    await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        client_id: billingState.installId,
-        non_personalized_ads: true,
-        events: [{ name: eventName, params: eventParams }],
-      }),
-    });
-  } catch {
-    // Non-blocking analytics.
-  }
-}
-
 async function postEvent(eventType, metadata = {}) {
   const { billingState, appConfig } = await getLocalState();
-  void postGaEvent(eventType, metadata);
-  if (!appConfig.apiBaseUrl) return;
-  try {
-    await fetch(`${appConfig.apiBaseUrl}/api/event`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        install_id: billingState.installId,
-        event_type: eventType,
-        plan_type: billingState.plan,
-        metadata,
-      }),
-    });
-  } catch {
-    // Non-blocking telemetry.
+  if (!appConfig.apiBaseUrl) return false;
+  const safeMetadata =
+    metadata && typeof metadata === "object" && !Array.isArray(metadata) ? metadata : {};
+  const sessionId = await getAnalyticsSessionId();
+  const payload = {
+    event_id: generateAnalyticsEventId(),
+    install_id: billingState.installId,
+    event_type: eventType,
+    plan_type: billingState.plan,
+    metadata: {
+      ...safeMetadata,
+      session_id: sessionId,
+      extension_version: chrome.runtime.getManifest().version,
+    },
+  };
+  const result = await sendAnalyticsPayload(payload, appConfig.apiBaseUrl);
+  if (result.ok) {
+    void flushAnalyticsQueue();
+    return true;
   }
+  if (result.retryable && await enqueueAnalyticsPayload(payload)) return true;
+  return false;
+}
+
+async function postTrackedEvent(eventType, metadata = {}) {
+  if (eventType === "copy_success") {
+    const { firstCopyAt } = await chrome.storage.local.get("firstCopyAt");
+    if (!firstCopyAt) {
+      const sent = await postEvent("first_copy", metadata);
+      if (sent) await chrome.storage.local.set({ firstCopyAt: Date.now() });
+    }
+  }
+  await postEvent(eventType, metadata);
 }
 
 async function revalidateLicenseIfNeeded(force = false) {
@@ -462,10 +503,13 @@ async function getRuntimeState() {
 
   await ensureDailyQuotaFresh(billingState);
   const features = getFeatureAccess(billingState.plan);
+  // Do not expose the legacy client-side analytics config to extension pages.
+  const clientAppConfig = { ...appConfig };
+  delete clientAppConfig.analytics;
   return {
     settings,
     billingState,
-    appConfig,
+    appConfig: clientAppConfig,
     features,
     remainingFreeCopies:
       features.webAutoCopyLimit == null
@@ -504,6 +548,56 @@ async function hydrateCheckoutLinks(appConfig) {
   }
 }
 
+async function createCheckoutSession(plan, source = "extension") {
+  const { billingState, appConfig } = await getLocalState();
+  const fallbackUrl = sanitizeExternalUrl(appConfig.checkoutLinks?.[plan]);
+  await postEvent("checkout_opened", { plan, source });
+
+  if (!appConfig.apiBaseUrl) {
+    await postEvent("checkout_failed", { plan, source, reason: "api_not_configured" });
+    return fallbackUrl
+      ? { ok: true, url: fallbackUrl, source: "static_fallback" }
+      : { ok: false, error: "api_not_configured" };
+  }
+
+  try {
+    const response = await fetchWithTimeout(`${appConfig.apiBaseUrl}/api/checkout-session`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        plan:
+          plan === "earlyBird"
+            ? "early_bird_lifetime"
+            : plan === "annual"
+              ? "annual_subscription"
+              : "lifetime",
+        install_id: billingState.installId,
+        source,
+        extension_version: chrome.runtime.getManifest().version,
+        locale: chrome.i18n?.getUILanguage?.()?.split("-")[0] || "en",
+      }),
+    });
+    const data = await response.json().catch(() => null);
+    const checkoutUrl = sanitizeExternalUrl(data?.url);
+    if (response.ok && data?.ok && checkoutUrl) {
+      return { ok: true, url: checkoutUrl, checkoutId: data.checkout_id || null };
+    }
+    await postEvent("checkout_failed", {
+      plan,
+      source,
+      reason: data?.reason || "checkout_request_failed",
+    });
+    return fallbackUrl
+      ? { ok: true, url: fallbackUrl, source: "static_fallback" }
+      : { ok: false, error: data?.reason || "checkout_request_failed" };
+  } catch {
+    await postEvent("checkout_failed", { plan, source, reason: "network_error" });
+    return fallbackUrl
+      ? { ok: true, url: fallbackUrl, source: "static_fallback" }
+      : { ok: false, error: "network_error" };
+  }
+}
+
 async function consumeAutoCopyQuota(context = "web") {
   const runtime = await getRuntimeState();
   const { billingState, features } = runtime;
@@ -516,9 +610,6 @@ async function consumeAutoCopyQuota(context = "web") {
   }
   billingState.dailyQuota.count += 1;
   await saveBillingState(billingState);
-  const syncSettings = await getSyncSettings();
-  syncSettings.copyCount = (syncSettings.copyCount || 0) + 1;
-  await setSyncSettings(syncSettings);
   runtime.billingState = billingState;
   runtime.remainingFreeCopies = features.webAutoCopyLimit - billingState.dailyQuota.count;
   return { ok: true, reason: null, remaining: runtime.remainingFreeCopies, runtime };
@@ -527,6 +618,7 @@ async function consumeAutoCopyQuota(context = "web") {
 async function activateTrial() {
   const { billingState } = await getLocalState();
   if (billingState.trialStartedAt) {
+    await postEvent("trial_start_failed", { reason: "already_used" });
     return { ok: false, error: "trial_already_used" };
   }
   const start = new Date();
@@ -667,10 +759,18 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   const { billingState, appConfig } = await getLocalState();
   await saveBillingState(billingState);
   await saveAppConfig(appConfig);
+  await postEvent("install", { reason: details?.reason || "unknown" });
+  if (details?.reason === "install") {
+    await postEvent("first_run", { reason: "install" });
+  }
   await injectContentScriptIntoOpenTabs();
   if (details?.reason === "install") {
     chrome.tabs.create({ url: chrome.runtime.getURL("language-setup.html") }).catch(() => {});
   }
+});
+
+chrome.runtime.onStartup?.addListener(() => {
+  void flushAnalyticsQueue();
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
@@ -696,6 +796,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         break;
       }
       case "COPY_SUCCESS": {
+        await recordCopySuccess();
         await maybeShowCopyNotification(message.previewText);
         sendResponse({ ok: true });
         break;
@@ -734,16 +835,25 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: true, billingState });
         break;
       }
+      case "CREATE_CHECKOUT": {
+        const result = await createCheckoutSession(
+          message.plan,
+          message.source || "extension",
+        );
+        sendResponse(result);
+        break;
+      }
+      case "OPEN_LICENSE_OPTIONS": {
+        await chrome.tabs.create({ url: chrome.runtime.getURL("options.html#license") });
+        sendResponse({ ok: true });
+        break;
+      }
       case "SAVE_APP_CONFIG": {
         const { appConfig } = await getLocalState();
         const incoming = message.appConfig || {};
         const next = {
           ...appConfig,
           ...incoming,
-          analytics: {
-            ...(appConfig.analytics || {}),
-            ...(incoming.analytics || {}),
-          },
           checkoutLinks: {
             ...(appConfig.checkoutLinks || {}),
             ...(incoming.checkoutLinks || {}),
@@ -752,12 +862,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         next.apiBaseUrl = sanitizeExternalUrl(next.apiBaseUrl, { allowLocalhost: true });
         next.privacyUrl = sanitizeExternalUrl(next.privacyUrl);
         next.termsUrl = sanitizeExternalUrl(next.termsUrl);
-        next.analytics = {
-          ga4MeasurementId: sanitizeGaMeasurementId(next.analytics?.ga4MeasurementId),
-          ga4ApiSecret: sanitizeGaApiSecret(next.analytics?.ga4ApiSecret),
-          enabled: next.analytics?.enabled !== false,
-          debug: next.analytics?.debug === true,
-        };
+        // Remove obsolete client-side analytics settings from older installs.
+        delete next.analytics;
         next.checkoutLinks = {
           earlyBird: sanitizeExternalUrl(next.checkoutLinks.earlyBird),
           lifetime: sanitizeExternalUrl(next.checkoutLinks.lifetime),
@@ -768,7 +874,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         break;
       }
       case "TRACK_EVENT": {
-        await postEvent(message.eventType, message.metadata || {});
+        await postTrackedEvent(message.eventType, message.metadata || {});
         sendResponse({ ok: true });
         break;
       }

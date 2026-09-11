@@ -16,6 +16,7 @@ const DEFAULT_SETTINGS = {
   copyOnDoubleClick: true,
   blacklist: [],
   copyCount: 0,
+  copySuccessCount: 0,
   sessionCount: 0
 };
 
@@ -23,7 +24,7 @@ const I18N = {
   en: {
     planSectionTitle: 'Plan',
     quickSectionTitle: 'Quick settings',
-    copiedTodayLabel: 'Copied today',
+    copiedTodayLabel: 'Successful copies',
     sessionLabel: 'This session',
     activeColorLabel: 'Active color',
     selectionColorName: 'Selection color',
@@ -38,9 +39,12 @@ const I18N = {
     optionsBtn: 'Advanced options',
     pdfViewerLabel: 'Open PDF Viewer',
     pdfNewBadge: 'NEW',
+    btnBuyLifetime: 'Buy Lifetime',
     btnStartTrial: 'Try 3 days',
-    btnActivatePro: 'Upgrade to Pro',
+    btnActivatePro: 'I already have a license',
     btnManageLicense: 'Manage license',
+    checkoutUnavailable: 'Checkout is temporarily unavailable. Open Advanced options to try again.',
+    trialUsed: 'Trial used',
     statusActive: 'Active — select text to copy automatically',
     statusInactive: 'Inactive — turn ON to start',
     planTrialName: 'TRIAL PRO',
@@ -73,7 +77,7 @@ const I18N = {
   es: {
     planSectionTitle: 'Plan',
     quickSectionTitle: 'Configuración rápida',
-    copiedTodayLabel: 'Copiados hoy',
+    copiedTodayLabel: 'Copias exitosas',
     sessionLabel: 'Esta sesión',
     activeColorLabel: 'Color activo',
     selectionColorName: 'Color de selección',
@@ -88,9 +92,12 @@ const I18N = {
     optionsBtn: 'Opciones avanzadas',
     pdfViewerLabel: 'Abrir PDF Viewer',
     pdfNewBadge: 'NUEVO',
+    btnBuyLifetime: 'Comprar Lifetime',
     btnStartTrial: 'Probar 3 días',
-    btnActivatePro: 'Activar Pro',
+    btnActivatePro: 'Ya tengo una licencia',
     btnManageLicense: 'Gestionar licencia',
+    checkoutUnavailable: 'El checkout no está disponible. Abrí Opciones avanzadas para intentar de nuevo.',
+    trialUsed: 'Trial usado',
     statusActive: 'Activo — selecciona texto para copiar automáticamente',
     statusInactive: 'Inactivo — activa el toggle para empezar',
     planTrialName: 'TRIAL PRO',
@@ -156,9 +163,11 @@ const btnPdfViewer = document.getElementById('btnPdfViewer');
 const planName = document.getElementById('planName');
 const planMeta = document.getElementById('planMeta');
 const planBadge = document.getElementById('planBadge');
+const btnBuyLifetime = document.getElementById('btnBuyLifetime');
 const btnStartTrial = document.getElementById('btnStartTrial');
 const btnActivatePro = document.getElementById('btnActivatePro');
 const btnManageLicense = document.getElementById('btnManageLicense');
+const extensionVersion = document.getElementById('extensionVersion');
 
 let runtime = null;
 let settings = { ...DEFAULT_SETTINGS };
@@ -192,6 +201,9 @@ function setText(id, key, vars = {}) {
 }
 
 function applyStaticLabels() {
+  if (extensionVersion) {
+    extensionVersion.textContent = `v${chrome.runtime.getManifest().version}`;
+  }
   document.documentElement.lang = getLocale();
   STATIC_LABELS.forEach(([id, key]) => setText(id, key));
   if (quickPosition?.options?.length >= 4) {
@@ -305,17 +317,20 @@ function applySettingsToUI() {
   quickPosition.disabled = !canCustomize;
   soundToggle.disabled = !canCustomize;
 
-  copyCountEl.textContent = settings.copyCount || 0;
+  copyCountEl.textContent = settings.copySuccessCount || 0;
   sessionCountEl.textContent = sessionCount;
 }
 
 function applyPlanToUI() {
   const plan = runtime?.billingState?.plan || 'free';
+  btnBuyLifetime.style.display = '';
   btnStartTrial.style.display = '';
   btnActivatePro.style.display = '';
   btnManageLicense.style.display = 'none';
+  btnBuyLifetime.disabled = false;
   btnStartTrial.disabled = false;
   btnActivatePro.disabled = false;
+  btnBuyLifetime.textContent = t('btnBuyLifetime');
   btnStartTrial.textContent = t('btnStartTrial');
   btnActivatePro.textContent = t('btnActivatePro');
   btnManageLicense.textContent = t('btnManageLicense');
@@ -326,12 +341,13 @@ function applyPlanToUI() {
     planBadge.textContent = 'TRIAL';
     btnStartTrial.style.display = 'none';
     btnManageLicense.style.display = '';
-    btnActivatePro.textContent = getLocale() === 'es' ? 'Comprar Pro' : 'Buy Pro';
+    btnActivatePro.style.display = 'none';
     btnStartTrial.disabled = true;
   } else if (plan === 'lifetime_pro' || plan === 'annual_pro') {
     planName.textContent = 'AutoSelect Pro';
     planMeta.textContent = plan === 'annual_pro' ? t('planProAnnualMeta') : t('planProLifetimeMeta');
     planBadge.textContent = 'PRO';
+    btnBuyLifetime.style.display = 'none';
     btnStartTrial.style.display = 'none';
     btnActivatePro.style.display = 'none';
     btnManageLicense.style.display = '';
@@ -341,9 +357,10 @@ function applyPlanToUI() {
     planMeta.textContent = t('planFreeMeta', { remaining: runtime?.remainingFreeCopies ?? 50 });
     planBadge.textContent = 'FREE';
     btnActivatePro.textContent = t('btnActivatePro');
-    btnStartTrial.textContent = t('btnStartTrial');
+    const trialUsed = Boolean(runtime?.billingState?.trialStartedAt);
+    btnStartTrial.textContent = trialUsed ? t('trialUsed') : t('btnStartTrial');
     btnManageLicense.textContent = t('btnManageLicense');
-    btnStartTrial.disabled = false;
+    btnStartTrial.disabled = trialUsed;
   }
 }
 
@@ -492,6 +509,30 @@ function attachListeners() {
     window.close();
   });
 
+  btnBuyLifetime.addEventListener('click', async () => {
+    btnBuyLifetime.disabled = true;
+    const result = await chrome.runtime.sendMessage({
+      type: 'CREATE_CHECKOUT',
+      plan: 'lifetime',
+      source: 'popup_lifetime_cta'
+    }).catch(() => null);
+    const url = result?.url;
+    let validUrl = false;
+    try {
+      validUrl = new URL(url).protocol === 'https:';
+    } catch {
+      validUrl = false;
+    }
+    if (result?.ok && validUrl) {
+      await chrome.tabs.create({ url });
+      window.close();
+      return;
+    }
+    statusText.textContent = t('checkoutUnavailable');
+    statusBanner.classList.add('inactive');
+    btnBuyLifetime.disabled = false;
+  });
+
   btnStartTrial.addEventListener('click', async () => {
     btnStartTrial.disabled = true;
     const res = await chrome.runtime.sendMessage({ type: 'START_TRIAL' }).catch(() => null);
@@ -532,8 +573,8 @@ async function saveSettings() {
 
 // ─── Listen for changes ───────────────────────────────────────────────────────
 chrome.storage.onChanged.addListener((changes) => {
-  if (changes.copyCount) {
-    const newCount = changes.copyCount.newValue || 0;
+  if (changes.copySuccessCount) {
+    const newCount = changes.copySuccessCount.newValue || 0;
     copyCountEl.textContent = newCount;
 
     copyCountEl.style.transform = 'scale(1.3)';

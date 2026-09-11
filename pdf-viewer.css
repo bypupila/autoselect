@@ -296,6 +296,58 @@ html, body { height: 100%; font-family: -apple-system, BlinkMacSystemFont, "Sego
 }
 .copy-toast.show { opacity: 1; transform: translateY(0); }
 
+/* ── Pro paywall ──────────────────────────────────────── */
+.pro-paywall[hidden] { display: none; }
+.pro-paywall {
+  position: fixed; inset: 0; z-index: 10000;
+  display: grid; place-items: center; padding: 20px;
+  background: rgba(3, 8, 18, 0.76); backdrop-filter: blur(8px);
+}
+.pro-paywall-backdrop { position: absolute; inset: 0; }
+.pro-paywall-card {
+  position: relative; width: min(440px, 100%); padding: 28px;
+  border: 1px solid rgba(16,185,129,0.3); border-radius: 18px;
+  background: linear-gradient(145deg, #101d31 0%, #0b1321 100%);
+  box-shadow: 0 24px 80px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.04);
+}
+.pro-paywall-close {
+  position: absolute; top: 12px; right: 14px; width: 32px; height: 32px;
+  border: 1px solid var(--border-2); border-radius: 8px; background: transparent;
+  color: var(--text-2); font: 24px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+.pro-paywall-close:hover { color: var(--text); background: var(--bg-elevated); }
+.pro-paywall-eyebrow { color: var(--accent); font-size: 11px; font-weight: 800; letter-spacing: 1.2px; text-transform: uppercase; }
+.pro-paywall-card h2 { margin-top: 9px; max-width: 340px; font-size: 26px; line-height: 1.12; letter-spacing: -0.5px; }
+.pro-paywall-card p { margin-top: 12px; color: var(--text-2); font-size: 14px; line-height: 1.6; }
+.pro-paywall-benefits {
+  margin-top: 16px; padding: 11px 12px; border-radius: 10px;
+  background: rgba(16,185,129,0.08); border: 1px solid rgba(16,185,129,0.16);
+  color: #b7f7d9; font-size: 12px; line-height: 1.5;
+}
+.pro-paywall-actions { display: grid; grid-template-columns: 1.2fr 1fr; gap: 9px; margin-top: 20px; }
+.pro-paywall-actions button {
+  min-height: 42px; border-radius: 10px; padding: 9px 12px;
+  font: 700 13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; cursor: pointer;
+}
+.pro-paywall-primary { border: 1px solid rgba(16,185,129,0.45); background: linear-gradient(135deg, #10b981, #059669); color: #03271e; }
+.pro-paywall-secondary { border: 1px solid rgba(59,130,246,0.3); background: rgba(59,130,246,0.12); color: #bfdbfe; }
+.pro-paywall-actions button:hover { transform: translateY(-1px); filter: brightness(1.08); }
+.pro-paywall-actions button:disabled { opacity: 0.55; cursor: wait; transform: none; }
+.pro-paywall-link {
+  display: block; width: 100%; margin-top: 11px; padding: 5px;
+  border: 0; background: transparent; color: var(--text-2);
+  font: 600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; cursor: pointer;
+}
+.pro-paywall-link:hover { color: var(--text); text-decoration: underline; }
+.pro-paywall-status { min-height: 18px; margin-top: 6px !important; font-size: 12px !important; color: #fbbf24 !important; }
+
+@media (max-width: 560px) {
+  .pro-paywall-card { padding: 24px 18px 18px; }
+  .pro-paywall-card h2 { font-size: 23px; }
+  .pro-paywall-actions { grid-template-columns: 1fr; }
+}
+
 /* ── Scrollbar ─────────────────────────────────────────── */
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }

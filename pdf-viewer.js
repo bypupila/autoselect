@@ -66,6 +66,7 @@ const I18N={
     toastEmptySelection:'Empty selection',
     freeLimitReached:'Free limit reached. Upgrade to Pro for unlimited copies.',
     proFeatureLocked:'Pro feature is locked on Free plan.',
+    quotaUnavailable:'Could not verify copy access. Please try again.',
     tipShiftAdd:'SHIFT + CLICK = ADD',
     tipClickCopy:'CLICK = COPY',
     multiSelected:'{{count}} selected. Release SHIFT to copy all.',
@@ -78,7 +79,23 @@ const I18N={
     filePages:'{{count}} page{{suffix}}',
     scannedPdf:'Scanned PDF',
     scannedPdfNoText:'No real selectable text.',
-    close:'Close'
+    close:'Close',
+    paywallEyebrow:'AutoSelect Pro',
+    paywallTitle:'Unlock the full PDF workflow',
+    paywallTitleLimit:'Keep copying without daily limits',
+    paywallBody:'Upgrade to unlock advanced modes, extraction filters, multi-select and unlimited copies.',
+    paywallBodyLimit:'You used today\'s Free PDF copies. Upgrade to keep working without an interruption.',
+    paywallBenefits:'Advanced modes · extraction filters · multi-select · unlimited copies',
+    paywallBuy:'Buy Lifetime',
+    paywallTrial:'Try 3 days',
+    paywallTrialUsed:'Trial used',
+    paywallActivate:'I already have a license',
+    paywallClose:'Close',
+    paywallOpening:'Opening secure checkout…',
+    paywallUnavailable:'Checkout is temporarily unavailable. Try again from Advanced options.',
+    paywallTrialOpening:'Activating your trial…',
+    paywallTrialUnavailable:'This trial is unavailable on this installation. You can still buy Lifetime.',
+    paywallTrialStarted:'Trial activated. Pro PDF features are now unlocked.'
   },
   es:{
     title:'AutoSelect Pro — Visor PDF',
@@ -131,6 +148,7 @@ const I18N={
     toastEmptySelection:'Selección vacía',
     freeLimitReached:'Límite Free alcanzado. Activa Pro para copias ilimitadas.',
     proFeatureLocked:'Función Pro bloqueada en Free.',
+    quotaUnavailable:'No se pudo verificar el acceso a copias. Intentá de nuevo.',
     tipShiftAdd:'SHIFT + CLICK = AÑADIR',
     tipClickCopy:'CLICK = COPIAR',
     multiSelected:'{{count}} seleccionados. Suelta SHIFT para copiar todo.',
@@ -143,7 +161,23 @@ const I18N={
     filePages:'{{count}} página{{suffix}}',
     scannedPdf:'PDF escaneado',
     scannedPdfNoText:'Sin texto real seleccionable.',
-    close:'Cerrar'
+    close:'Cerrar',
+    paywallEyebrow:'AutoSelect Pro',
+    paywallTitle:'Desbloqueá todo el flujo PDF',
+    paywallTitleLimit:'Seguí copiando sin límites diarios',
+    paywallBody:'Activá Pro para desbloquear modos avanzados, filtros, multiselección y copias ilimitadas.',
+    paywallBodyLimit:'Ya usaste las copias PDF Free de hoy. Activá Pro para seguir sin interrupciones.',
+    paywallBenefits:'Modos avanzados · filtros de extracción · multiselección · copias ilimitadas',
+    paywallBuy:'Comprar Lifetime',
+    paywallTrial:'Probar 3 días',
+    paywallTrialUsed:'Trial usado',
+    paywallActivate:'Ya tengo una licencia',
+    paywallClose:'Cerrar',
+    paywallOpening:'Abriendo checkout seguro…',
+    paywallUnavailable:'El checkout no está disponible. Intentá de nuevo desde Opciones avanzadas.',
+    paywallTrialOpening:'Activando tu trial…',
+    paywallTrialUnavailable:'Este trial no está disponible en esta instalación. También podés comprar Lifetime.',
+    paywallTrialStarted:'Trial activado. Ya están desbloqueadas las funciones PDF Pro.'
   }
 };
 
@@ -182,6 +216,8 @@ function activateRecentSelection(overlays){
 // ── DOM ────────────────────────────────────────────────────────────────────
 const $=id=>document.getElementById(id);
 const el={layout:$('appLayout'),sidebar:$('viewerSidebar'),bhs:$('btnHideSidebar'),bss:$('btnShowSidebar'),fi:$('fileInput'),uz:$('uploadZone'),bum:$('btnUploadMain'),finfo:$('fileInfo'),fn:$('fileName'),fp:$('filePages'),ctrl:$('controls'),bp:$('btnPrev'),bn:$('btnNext'),cp:$('currentPage'),tp:$('totalPages'),gp:$('gotoPage'),bzi:$('btnZoomIn'),bzo:$('btnZoomOut'),zv:$('zoomValue'),ws:$('welcomeScreen'),ls:$('loadingScreen'),lp:$('loadingProgress'),pc:$('pdfContainer'),pw:$('pagesWrapper'),dov:$('dropOverlay'),ct:$('copyToast'),tt:$('toastText'),sc:$('statCopied')};
+const paywall={root:$('proPaywall'),close:$('proPaywallClose'),title:$('proPaywallTitle'),body:$('proPaywallBody'),benefits:$('proPaywallBenefits'),buy:$('proPaywallBuy'),trial:$('proPaywallTrial'),license:$('proPaywallLicense'),status:$('proPaywallStatus')};
+let paywallReason='pro_feature_locked';
 const SIDEBAR_STORAGE_KEY='aspPdfSidebarHidden';
 
 function applyLocalization(){
@@ -221,6 +257,12 @@ function applyLocalization(){
   setTxt('eraserLineLabel','eraserLineLabel');
   setTxt('eraserWordLabel','eraserWordLabel');
   setTxt('toastText','toastCopied');
+  setTxt('proPaywallEyebrow','paywallEyebrow');
+  setTxt('proPaywallBenefits','paywallBenefits');
+  setTxt('proPaywallBuy','paywallBuy');
+  setTxt('proPaywallTrial','paywallTrial');
+  setTxt('proPaywallLicense','paywallActivate');
+  if(paywall.close) paywall.close.setAttribute('aria-label',t('paywallClose'));
 
   if(el.bhs){el.bhs.title=t('hideSidebar');el.bhs.setAttribute('aria-label',t('hideSidebar'));}
   if(el.bss){el.bss.title=t('showSidebar');el.bss.setAttribute('aria-label',t('showSidebar'));}
@@ -301,6 +343,21 @@ function trackPageView(){
   }).catch(()=>{});
 }
 
+function trackEvent(eventType, metadata={}){
+  chrome?.runtime?.sendMessage({type:'TRACK_EVENT',eventType,metadata}).catch(()=>{});
+}
+
+function fileSizeBucket(bytes){
+  if(!Number.isFinite(bytes)||bytes<=0)return 'unknown';
+  if(bytes<1024*1024)return 'small';
+  if(bytes<10*1024*1024)return 'medium';
+  return 'large';
+}
+
+function activeFilterNames(){
+  return Object.entries(filters).filter(([,enabled])=>enabled).map(([name])=>name).join(',')||'none';
+}
+
 function applyPlanUiLocks(){
   const isPro=!!runtime?.features?.isPro;
   mode=isPro?'block':'free';
@@ -333,17 +390,44 @@ async function copyText(raw, isEdit=false){
     showProLocked('pdf_mode_locked');
     return;
   }
+  const trigger=isEdit?'edit':'overlay';
+  const filteredText=applyFilters(raw);
+  if(!filteredText){
+    trackEvent('copy_failed',{context:'pdf',reason:'empty_after_filter',trigger,mode,filters:activeFilterNames()});
+    return;
+  }
+  trackEvent('copy_attempted',{context:'pdf',trigger,mode,filters:activeFilterNames(),length_bucket:filteredText.length<40?'short':filteredText.length<240?'medium':'long'});
   if(!isEdit){
     const gate=await requestCopyQuota('pdf');
     if(!gate.allowed){
+      if(gate.reason==='quota_unavailable'){
+        showPdfToast(t('quotaUnavailable'));
+        trackEvent('copy_failed',{context:'pdf',reason:'quota_unavailable',trigger,mode});
+        return;
+      }
       showProLocked(gate.reason||'daily_limit_reached');
+      trackEvent('copy_failed',{context:'pdf',reason:gate.reason||'daily_limit_reached',trigger,mode});
       return;
     }
   }
-  const text=applyFilters(raw);
-  if(!text) return;
-  try{await navigator.clipboard.writeText(text);}
-  catch{const ta=Object.assign(document.createElement('textarea'),{value:text});ta.style.cssText='position:fixed;opacity:0';document.body.appendChild(ta);ta.focus();ta.select();document.execCommand('copy');ta.remove();}
+  let copied=false;
+  let method='clipboard';
+  try{await navigator.clipboard.writeText(filteredText);copied=true;}
+  catch{
+    try{
+      const ta=Object.assign(document.createElement('textarea'),{value:filteredText});
+      ta.style.cssText='position:fixed;opacity:0;pointer-events:none';
+      document.body.appendChild(ta);ta.focus();ta.select();copied=document.execCommand('copy');ta.remove();
+      method='exec_command';
+    }catch{copied=false;}
+  }
+  if(!copied){
+    trackEvent('copy_failed',{context:'pdf',reason:'clipboard_denied',trigger,mode});
+    return;
+  }
+  const text=filteredText;
+  chrome?.runtime?.sendMessage?.({type:'COPY_SUCCESS',context:'pdf'}).catch(()=>{});
+  trackEvent('copy_success',{context:'pdf',trigger,mode,method,filters:activeFilterNames(),length_bucket:text.length<40?'short':text.length<240?'medium':'long'});
   lastText=text; 
   if(!isEdit){ copies++; el.sc.textContent=copies; currentCopiedText=text; }else{ currentCopiedText=text; }
   const prev=text.length>55?text.slice(0,55)+'…':text;
@@ -364,17 +448,87 @@ async function requestCopyQuota(context){
 }
 
 function showProLocked(reason){
-  el.tt.textContent=reason==='daily_limit_reached'
-    ? t('freeLimitReached')
-    : t('proFeatureLocked');
+  showProPaywall(reason);
+  trackEvent('feature_attempted',{context:'pdf',feature:reason,result:'locked'});
+  trackEvent('paywall_shown',{context:'pdf',reason});
+}
+
+function showProPaywall(reason='pro_feature_locked'){
+  if(!paywall.root)return;
+  paywallReason=reason;
+  const isLimit=reason==='daily_limit_reached';
+  const trialUsed=Boolean(runtime?.billingState?.trialStartedAt);
+  paywall.title.textContent=t(isLimit?'paywallTitleLimit':'paywallTitle');
+  paywall.body.textContent=t(isLimit?'paywallBodyLimit':'paywallBody');
+  paywall.status.textContent='';
+  paywall.buy.disabled=false;
+  paywall.trial.disabled=trialUsed;
+  paywall.trial.textContent=t(trialUsed?'paywallTrialUsed':'paywallTrial');
+  paywall.root.hidden=false;
+  paywall.close?.focus();
+}
+
+function hideProPaywall(){
+  if(!paywall.root)return;
+  paywall.root.hidden=true;
+  paywall.status.textContent='';
+}
+
+function showPdfToast(message){
+  el.tt.textContent=message;
   el.ct.classList.add('show');
   clearTimeout(el.ct._t);
   el.ct._t=setTimeout(()=>el.ct.classList.remove('show'),2600);
-  chrome?.runtime?.sendMessage({
-    type:'TRACK_EVENT',
-    eventType:'paywall_shown',
-    metadata:{context:'pdf',reason}
-  }).catch(()=>{});
+}
+
+function trackPaywallAction(action){
+  trackEvent('paywall_cta_clicked',{context:'pdf',reason:paywallReason,action});
+}
+
+function bindPaywallEvents(){
+  if(!paywall.root)return;
+  paywall.root.querySelectorAll('[data-paywall-close]').forEach(node=>node.addEventListener('click',hideProPaywall));
+  document.addEventListener('keydown',event=>{
+    if(event.key==='Escape'&&!paywall.root.hidden) hideProPaywall();
+  });
+  paywall.buy?.addEventListener('click',async()=>{
+    trackPaywallAction('buy_lifetime');
+    paywall.buy.disabled=true;
+    paywall.trial.disabled=true;
+    paywall.status.textContent=t('paywallOpening');
+    const result=await chrome?.runtime?.sendMessage({type:'CREATE_CHECKOUT',plan:'lifetime',source:'pdf_paywall'}).catch(()=>null);
+    let validUrl=false;
+    try{validUrl=new URL(result?.url).protocol==='https:';}catch{validUrl=false;}
+    if(result?.ok&&validUrl){
+      await chrome.tabs.create({url:result.url});
+      hideProPaywall();
+      return;
+    }
+    paywall.status.textContent=t('paywallUnavailable');
+    paywall.buy.disabled=false;
+    paywall.trial.disabled=false;
+  });
+  paywall.trial?.addEventListener('click',async()=>{
+    trackPaywallAction('start_trial');
+    paywall.buy.disabled=true;
+    paywall.trial.disabled=true;
+    paywall.status.textContent=t('paywallTrialOpening');
+    const result=await chrome?.runtime?.sendMessage({type:'START_TRIAL'}).catch(()=>null);
+    if(result?.ok){
+      await loadRuntime();
+      hideProPaywall();
+      showPdfToast(t('paywallTrialStarted'));
+      return;
+    }
+    paywall.status.textContent=t('paywallTrialUnavailable');
+    paywall.buy.disabled=false;
+    paywall.trial.disabled=false;
+  });
+  paywall.license?.addEventListener('click',async()=>{
+    trackPaywallAction('activate_license');
+    await chrome?.tabs?.create({url:chrome.runtime.getURL('options.html#license')});
+    hideProPaywall();
+  });
 }
 
 // ── Tooltip ────────────────────────────────────────────────────────────────
@@ -564,6 +718,7 @@ function updateMultiSelectBadge(){
 async function finishMultiSelect(){
   if(multiSelectItems.length>0){
     const joinStr=mode==='word'?' ':'\n';
+    trackEvent('feature_used',{context:'pdf',feature:'multiselect',action:'copy',count:multiSelectItems.length,mode});
     await copyText(multiSelectItems.join(joinStr));
     multiSelectOverlays.forEach(o=>flashOv(o));
     
@@ -692,9 +847,16 @@ async function renderAll(){
       const r=pdfjsLib.renderTextLayer({textContentSource:tc,container:td,viewport:vp,textDivs:[]});
       await(r?.promise??r);
       if(tc.items.some(i=>i.str?.trim())){hasText=true;setTimeout(()=>buildOverlays(wrap,td),100);}
-    }catch(e){console.warn('[PDF]',e);}
+    }catch(e){
+      trackEvent('pdf_render_failed',{context:'pdf',page:pn});
+      console.warn('[PDF]',e);
+    }
   }
-  if(!hasText) showImgBanner();
+  if(!hasText){
+    showImgBanner();
+    trackEvent('pdf_no_text',{context:'pdf',page_count:total});
+  }
+  return hasText;
 }
 
 // ── IndexedDB Recents ──────────────────────────────────────────────────────
@@ -779,13 +941,22 @@ async function renderRecentList(){
 
 // ── Load ───────────────────────────────────────────────────────────────────
 async function loadPDF(file, fromRecent=false, buffer=null){
+  trackEvent('pdf_opened',{
+    context:'pdf',
+    source:fromRecent?'recent':'upload',
+    size_bucket:fileSizeBucket(file?.size)
+  });
   showScreen('loading');el.lp.textContent=t('loadingReading');el.pw.innerHTML='';
   try{
     const buf = fromRecent ? buffer : await file.arrayBuffer();
     pdfDoc=await pdfjsLib.getDocument({data:buf}).promise;
     if(!fromRecent) { saveRecent(file, buf).then(renderRecentList); }
-  }catch(e){el.lp.textContent='⚠️ '+e.message;setTimeout(()=>showScreen('welcome'),3000);return;}
+  }catch(e){
+    trackEvent('pdf_load_failed',{context:'pdf',reason:'invalid_or_unreadable'});
+    el.lp.textContent='⚠️ '+e.message;setTimeout(()=>showScreen('welcome'),3000);return;
+  }
   total=pdfDoc.numPages;
+  trackEvent('pdf_loaded',{context:'pdf',source:fromRecent?'recent':'upload',page_count:total});
   el.fn.textContent=file.name;el.fp.textContent=t('filePages',{count:total,suffix:total!==1?'s':''});
   el.finfo.style.display=el.ctrl.style.display='block';
   el.tp.textContent=total;el.gp.max=total;el.bp.disabled=true;el.bn.disabled=total<=1;
@@ -834,6 +1005,7 @@ function bindEvents(){
       if(!runtime?.features?.pdfMultiSelect){showProLocked('pdf_multiselect_locked');return;}
       isShiftDown = !isShiftDown;
       if(isShiftDown) {
+        trackEvent('feature_used',{context:'pdf',feature:'multiselect',action:'start'});
         document.body.classList.add('shift-pressed');
       } else {
         document.body.classList.remove('shift-pressed');
@@ -845,6 +1017,7 @@ function bindEvents(){
       if(!runtime?.features?.pdfEraser){showProLocked('pdf_eraser_locked');return;}
       isCtrlDown = !isCtrlDown;
       if(isCtrlDown) {
+        trackEvent('feature_used',{context:'pdf',feature:'eraser',action:'start'});
         document.body.classList.add('ctrl-pressed');
         updateEraserLayer();
       } else {
@@ -863,6 +1036,7 @@ function bindEvents(){
   document.getElementById('eraserUI')?.addEventListener('click',e=>{
     const btn=e.target.closest('.eraser-btn');if(!btn)return;
     eraserMode=btn.dataset.mode;
+    trackEvent('feature_used',{context:'pdf',feature:'eraser',action:'mode_change',value:eraserMode});
     document.querySelectorAll('#eraserUI .eraser-btn').forEach(b=>b.classList.toggle('active',b===btn));
     updateEraserLayer();
   });
@@ -872,6 +1046,7 @@ function bindEvents(){
     const btn=e.target.closest('.mode-btn');if(!btn)return;
     if(btn.disabled){showProLocked('pdf_mode_locked');return;}
     mode=btn.dataset.mode;
+    trackEvent('feature_used',{context:'pdf',feature:'selection_mode',action:'change',value:mode});
     document.querySelectorAll('#modeSelector .mode-btn').forEach(b=>b.classList.toggle('active',b===btn));
     
     // Maintain multiselect state but switch visible layer
@@ -894,6 +1069,7 @@ function bindEvents(){
       if(f==='noNums'&&!filters.noNums){filters.onlyNums=false;document.querySelector('[data-filter="onlyNums"]')?.classList.remove('active');}
       filters[f]=!filters[f];
       btn.classList.toggle('active',filters[f]);
+      trackEvent('feature_used',{context:'pdf',feature:'filter',action:filters[f]?'enable':'disable',value:f});
     });
   });
 
@@ -926,6 +1102,7 @@ applyLocalization();
   await loadRuntime();
   trackPageView();
   restoreSidebarState();
+  bindPaywallEvents();
   bindEvents();
   setupManual();
   renderRecentList();

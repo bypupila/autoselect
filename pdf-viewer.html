@@ -191,6 +191,23 @@
     <span id="toastText">Copied</span>
   </div>
 
+  <div class="pro-paywall" id="proPaywall" hidden role="dialog" aria-modal="true" aria-labelledby="proPaywallTitle" aria-describedby="proPaywallBody">
+    <div class="pro-paywall-backdrop" data-paywall-close></div>
+    <section class="pro-paywall-card">
+      <button class="pro-paywall-close" id="proPaywallClose" type="button" data-paywall-close aria-label="Close">×</button>
+      <div class="pro-paywall-eyebrow" id="proPaywallEyebrow">AutoSelect Pro</div>
+      <h2 id="proPaywallTitle">Unlock the full PDF workflow</h2>
+      <p id="proPaywallBody">Upgrade to unlock advanced modes, extraction filters, multi-select and unlimited copies.</p>
+      <div class="pro-paywall-benefits" id="proPaywallBenefits">Advanced modes · extraction filters · multi-select · unlimited copies</div>
+      <div class="pro-paywall-actions">
+        <button class="pro-paywall-primary" id="proPaywallBuy" type="button">Buy Lifetime</button>
+        <button class="pro-paywall-secondary" id="proPaywallTrial" type="button">Try 3 days</button>
+      </div>
+      <button class="pro-paywall-link" id="proPaywallLicense" type="button">I already have a license</button>
+      <p class="pro-paywall-status" id="proPaywallStatus" aria-live="polite"></p>
+    </section>
+  </div>
+
   <script src="pdf-viewer.js"></script>
 </body>
 </html>

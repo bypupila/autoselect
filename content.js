@@ -108,10 +108,19 @@
       limitReached: isSpanish()
         ? 'Límite diario gratis alcanzado (50). Activa Pro para copias ilimitadas.'
         : 'Daily free limit reached (50). Upgrade to Pro for unlimited copies.',
+      upgradePro: isSpanish() ? 'Activar Pro' : 'Unlock Pro',
       copied: isSpanish() ? 'Copiado' : 'Copied',
       copiedPreview: isSpanish() ? 'Copiado - \"{{preview}}\"' : 'Copied - \"{{preview}}\"'
     };
     return messages[key] || key;
+  }
+
+  function trackEvent(eventType, metadata = {}) {
+    chrome.runtime.sendMessage({
+      type: 'TRACK_EVENT',
+      eventType,
+      metadata
+    }).catch(() => {});
   }
 
   // ─── Inject CSS Styles ───────────────────────────────────────────────────
@@ -186,6 +195,8 @@
         border: 1px solid rgba(16, 185, 129, 0.4);
         border-radius: 12px;
         padding: 8px 16px 8px 10px;
+        max-width: min(360px, calc(100vw - 32px));
+        flex-wrap: wrap;
         box-shadow: 0 8px 32px rgba(0,0,0,0.5), 0 0 0 1px rgba(16,185,129,0.1);
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         font-size: 13px;
@@ -193,6 +204,20 @@
         color: #e2e8f0;
         animation: asp-slideUp 0.22s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
       }
+
+      .asp-upgrade-btn {
+        pointer-events: auto;
+        border: 1px solid rgba(16, 185, 129, 0.4);
+        border-radius: 7px;
+        padding: 5px 8px;
+        background: rgba(16, 185, 129, 0.14);
+        color: #a7f3d0;
+        font: 700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+
+      .asp-upgrade-btn:hover { background: rgba(16, 185, 129, 0.24); }
 
       .asp-checkmark-corner.asp-fadeout {
         animation: asp-slideDown 0.25s ease forwards;
@@ -301,27 +326,34 @@
     lastCopiedText = trimmedText;
     lastCopiedTime = Date.now();
 
+    const trigger = event?.type === 'dblclick' || event?.detail === 2
+      ? 'double_click'
+      : event?.type === 'keyup'
+        ? 'keyboard_selection'
+        : 'selection';
+
     // Copy to clipboard
-    copyToClipboard(trimmedText, selection);
+    copyToClipboard(trimmedText, selection, trigger);
   }
 
   // ─── Clipboard Copy ───────────────────────────────────────────────────────
-  async function copyToClipboard(text, selection) {
+  async function copyToClipboard(text, selection, trigger = 'selection') {
+    const lengthBucket = text.length < 40 ? 'short' : text.length < 240 ? 'medium' : 'long';
+    trackEvent('copy_attempted', { context: 'web', trigger, length_bucket: lengthBucket });
     const gate = await requestAutoCopyAllowed();
     if (!gate.allowed) {
       if (gate.reason === 'daily_limit_reached') {
         showLimitReachedToast();
-        chrome.runtime.sendMessage({
-          type: 'TRACK_EVENT',
-          eventType: 'paywall_shown',
-          metadata: { context: 'web', reason: 'daily_limit_reached' }
-        }).catch(() => {});
+        trackEvent('feature_attempted', { context: 'web', feature: 'auto_copy_quota', result: 'locked' });
+        trackEvent('paywall_shown', { context: 'web', reason: 'daily_limit_reached' });
+      } else {
+        trackEvent('copy_failed', { context: 'web', reason: gate.reason || 'quota_unavailable', trigger });
       }
       return;
     }
     try {
       await navigator.clipboard.writeText(text);
-      onCopySuccess(text, selection);
+      onCopySuccess(text, selection, trigger, 'clipboard');
     } catch (err) {
       // Fallback: execCommand (deprecated but works in some contexts)
       try {
@@ -334,22 +366,31 @@
         const success = document.execCommand('copy');
         document.body.removeChild(el);
         if (success) {
-          onCopySuccess(text, selection);
+          onCopySuccess(text, selection, trigger, 'exec_command');
         } else {
+          trackEvent('copy_failed', { context: 'web', reason: 'clipboard_denied', trigger });
           console.warn('[AutoSelect Pro] Copy failed:', err);
         }
       } catch (fallbackErr) {
+        trackEvent('copy_failed', { context: 'web', reason: 'fallback_failed', trigger });
         console.warn('[AutoSelect Pro] Fallback copy failed:', fallbackErr);
       }
     }
   }
 
   // ─── On Copy Success ──────────────────────────────────────────────────────
-  function onCopySuccess(text, selection) {
+  function onCopySuccess(text, selection, trigger = 'selection', method = 'clipboard') {
     chrome.runtime.sendMessage({
       type: 'COPY_SUCCESS',
+      context: 'web',
       previewText: text.slice(0, 120)
     }).catch(() => {});
+    trackEvent('copy_success', {
+      context: 'web',
+      trigger,
+      method,
+      length_bucket: text.length < 40 ? 'short' : text.length < 240 ? 'medium' : 'long'
+    });
 
     // Play sound if enabled
     if (settings.soundEnabled) playCopySound();
@@ -391,10 +432,22 @@
         <svg viewBox="0 0 12 12"><path d="M6 1.5v5.5"/><circle cx="6" cy="9.3" r="0.8" fill="white" stroke="none"/></svg>
       </div>
       <span>${t('limitReached')}</span>
+      <button class="asp-upgrade-btn" type="button">${t('upgradePro')}</button>
     `;
+    const upgradeButton = toast.querySelector('.asp-upgrade-btn');
+    upgradeButton.addEventListener('click', () => {
+      trackEvent('paywall_cta_clicked', {
+        context: 'web',
+        reason: 'daily_limit_reached',
+        action: 'activate'
+      });
+      chrome.runtime.sendMessage({ type: 'OPEN_LICENSE_OPTIONS' }).catch(() => {});
+      toast.remove();
+    });
     document.body.appendChild(toast);
     checkmarkEl = toast;
     setTimeout(() => {
+      if (!toast.isConnected) return;
       toast.classList.add('asp-fadeout');
       setTimeout(() => toast.remove(), 220);
     }, 2400);

@@ -19,7 +19,7 @@
         </div>
         <div>
           <div class="sidebar-name">AutoSelect <span>Pro</span></div>
-          <div class="sidebar-version">v1.1.1</div>
+          <div class="sidebar-version" id="extensionVersion">v—</div>
         </div>
       </div>
 
@@ -339,14 +339,14 @@
           </div>
 
           <div class="license-grid purchase-grid">
+            <button class="license-action purchase primary-purchase" id="btnBuyLifetime">
+              <span>Lifetime</span>
+              <strong>$19.99 único</strong>
+            </button>
             <button class="license-action purchase" id="btnBuyEarlyBird">
               <span>Early Bird</span>
               <strong>$14.99 lifetime</strong>
               <em class="earlybird-countdown" id="earlyBirdCountdown">Oferta termina en 30d 00:00:00</em>
-            </button>
-            <button class="license-action purchase" id="btnBuyLifetime">
-              <span>Lifetime</span>
-              <strong>$19.99 único</strong>
             </button>
             <button class="license-action purchase" id="btnBuyAnnual">
               <span>Anual</span>
@@ -390,22 +390,13 @@
         <div class="card license-card">
           <div>
             <div class="card-title">Configuración avanzada</div>
-            <p class="license-copy">Solo necesitas tocar esto si cambias el backend, URLs legales o analytics antes de publicar.</p>
+            <p class="license-copy">Solo necesitas tocar esto si cambias el backend, URLs legales o checkouts antes de publicar.</p>
           </div>
           <label class="license-field wide">
             <span id="apiBaseUrlLabel">API Base URL</span>
             <input type="text" id="apiBaseUrl" placeholder="https://api.tudominio.com" class="text-input">
           </label>
-          <div class="license-form-grid">
-            <label class="license-field">
-              <span>GA4 Measurement ID</span>
-              <input type="text" id="ga4MeasurementId" placeholder="G-XXXXXXXXXX" class="text-input">
-            </label>
-            <label class="license-field">
-              <span>GA4 API Secret</span>
-              <input type="password" id="ga4ApiSecret" placeholder="Measurement Protocol API secret" class="text-input">
-            </label>
-          </div>
+          <div class="analytics-status" id="analyticsStatus" role="status"></div>
           <div class="license-form-grid">
             <label class="license-field">
               <span>Checkout Early Bird</span>

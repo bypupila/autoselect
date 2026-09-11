@@ -16,7 +16,8 @@ const DEFAULT_SETTINGS = {
   pdfLineGapSplitEnabled: true,
   pdfLineGapThreshold: 56,
   blacklist: [],
-  copyCount: 0
+  copyCount: 0,
+  copySuccessCount: 0
 };
 
 let settings = { ...DEFAULT_SETTINGS };
@@ -79,7 +80,7 @@ const I18N = {
     blockedSitesPlaceholder: 'e.g. google.com, notion.so',
     add: 'Add',
     noBlockedSites: 'No blocked sites',
-    totalCopied: 'Total copied texts',
+    totalCopied: 'Successful copies',
     thisSession: 'This session',
     actions: 'Actions',
     resetStats: 'Reset stats',
@@ -89,7 +90,7 @@ const I18N = {
     sync: 'Sync',
     revalidate: 'Revalidate access',
     buyProTitle: 'Buy Pro',
-    buyProCopy: 'Checkout opens in Polar through explicit user action. After purchase, come back here and activate with your license key.',
+    buyProCopy: 'Lifetime unlocks advanced PDF modes, extraction filters, multi-select and unlimited copies. Checkout opens securely in Polar; then return here to activate your license key.',
     earlyBirdStrong: '$14.99 lifetime',
     lifetimeStrong: '$19.99 one-time',
     annualLabel: 'Annual',
@@ -106,10 +107,10 @@ const I18N = {
     activateLicenseBtn: 'Activate with license key',
     applyCodeBtn: 'Apply code',
     advancedConfigTitle: 'Advanced configuration',
-    advancedConfigCopy: 'Only edit this if you need to change backend, legal URLs, or analytics before release.',
+    advancedConfigCopy: 'Only edit this if you need to change backend, legal URLs, or checkout URLs before release.',
+    analyticsManaged: 'Analytics is managed by the backend. This extension does not send a client-side Measurement ID.',
     apiBaseUrl: 'API Base URL',
     apiBasePlaceholder: 'https://api.yourdomain.com',
-    ga4SecretPlaceholder: 'Measurement Protocol API secret',
     checkoutAnnual: 'Checkout Annual',
     privacyPolicy: 'Privacy Policy',
     terms: 'Terms',
@@ -121,6 +122,7 @@ const I18N = {
     synced: 'Access synced with server.',
     configSaved: 'Configuration saved. Invalid URLs were left empty.',
     setupCheckoutFirst: 'Configure the HTTPS Polar checkout URL for this plan first.',
+    checkoutUnavailable: 'Checkout is temporarily unavailable. Please try again in a moment.',
     activationNeedsFields: 'Enter purchase email and license key to activate Pro.',
     activationFailed: 'Activation failed. Check purchase email and license key.',
     activationSuccess: 'Pro activated successfully.',
@@ -200,7 +202,7 @@ const I18N = {
     blockedSitesPlaceholder: 'ej: google.com, notion.so',
     add: 'Agregar',
     noBlockedSites: 'No hay sitios excluidos',
-    totalCopied: 'Total de textos copiados',
+    totalCopied: 'Copias exitosas',
     thisSession: 'Esta sesión',
     actions: 'Acciones',
     resetStats: 'Resetear estadísticas',
@@ -210,7 +212,7 @@ const I18N = {
     sync: 'Sincronizar',
     revalidate: 'Revalidar acceso',
     buyProTitle: 'Comprar Pro',
-    buyProCopy: 'El checkout se abre en Polar mediante una acción explícita del usuario. Después de comprar, vuelve aquí para activar con tu license key.',
+    buyProCopy: 'Lifetime desbloquea modos PDF avanzados, filtros, multiselección y copias ilimitadas. El checkout se abre de forma segura en Polar; después vuelve aquí para activar tu license key.',
     earlyBirdStrong: '$14.99 lifetime',
     lifetimeStrong: '$19.99 único',
     annualLabel: 'Anual',
@@ -227,10 +229,10 @@ const I18N = {
     activateLicenseBtn: 'Activar con license key',
     applyCodeBtn: 'Aplicar código',
     advancedConfigTitle: 'Configuración avanzada',
-    advancedConfigCopy: 'Solo necesitas tocar esto si cambias el backend, URLs legales o analytics antes de publicar.',
+    advancedConfigCopy: 'Solo necesitas tocar esto si cambias el backend, URLs legales o checkouts antes de publicar.',
+    analyticsManaged: 'Analytics se gestiona desde el backend. La extensión no expone ni envía un Measurement ID desde el cliente.',
     apiBaseUrl: 'API Base URL',
     apiBasePlaceholder: 'https://api.tudominio.com',
-    ga4SecretPlaceholder: 'Measurement Protocol API secret',
     checkoutAnnual: 'Checkout Anual',
     privacyPolicy: 'Política de Privacidad',
     terms: 'Términos',
@@ -242,6 +244,7 @@ const I18N = {
     synced: 'Acceso sincronizado con el servidor.',
     configSaved: 'Configuración guardada. Las URLs inválidas se dejaron vacías.',
     setupCheckoutFirst: 'Configura primero el checkout HTTPS de Polar para este plan.',
+    checkoutUnavailable: 'El checkout no está disponible temporalmente. Intenta de nuevo en un momento.',
     activationNeedsFields: 'Completa email y license key para activar Pro.',
     activationFailed: 'No se pudo activar. Verifica el email y la license key.',
     activationSuccess: 'Pro activado correctamente.',
@@ -339,6 +342,7 @@ const els = {
   btnResetStats:     $('btnResetStats'),
   saveIndicator:     $('saveIndicator'),
   pageTitle:         $('pageTitle'),
+  extensionVersion:  $('extensionVersion'),
   licensePlanText:   $('licensePlanText'),
   licenseBadge:      $('licenseBadge'),
   licenseStatusText: $('licenseStatusText'),
@@ -346,8 +350,6 @@ const els = {
   licenseMeterValue: $('licenseMeterValue'),
   licenseMeterLabel: $('licenseMeterLabel'),
   licenseMessage:    $('licenseMessage'),
-  licenseEmailText:  $('licenseEmailText'),
-  licenseExpiryText: $('licenseExpiryText'),
   licenseKeyInput:   $('licenseKeyInput'),
   licenseEmailInput: $('licenseEmailInput'),
   couponCodeInput:   $('couponCodeInput'),
@@ -361,8 +363,7 @@ const els = {
   btnStartTrial:     $('btnStartTrial'),
   btnRevalidateLicense:$('btnRevalidateLicense'),
   apiBaseUrl:        $('apiBaseUrl'),
-  ga4MeasurementId:  $('ga4MeasurementId'),
-  ga4ApiSecret:      $('ga4ApiSecret'),
+  analyticsStatus:   $('analyticsStatus'),
   checkoutEarlyBirdUrl:$('checkoutEarlyBirdUrl'),
   checkoutLifetimeUrl:$('checkoutLifetimeUrl'),
   checkoutAnnualUrl: $('checkoutAnnualUrl'),
@@ -374,6 +375,9 @@ const els = {
 function applyStaticLocalization() {
   document.documentElement.lang = tr('htmlLang');
   document.title = tr('pageTitle');
+  if (els.extensionVersion) {
+    els.extensionVersion.textContent = `v${chrome.runtime.getManifest().version}`;
+  }
 
   setTrailingText(document.querySelector('.nav-item[data-section="general"]'), tr('navGeneral'));
   setTrailingText(document.querySelector('.nav-item[data-section="visual"]'), tr('navVisual'));
@@ -463,11 +467,11 @@ function applyStaticLocalization() {
 
   setText(licenseCards?.[2]?.querySelector('.card-title'), tr('advancedConfigTitle'));
   setText(licenseCards?.[2]?.querySelector('.license-copy'), tr('advancedConfigCopy'));
+  setText(els.analyticsStatus, tr('analyticsManaged'));
   setText(els.btnSaveBackend, tr('saveConfig'));
 
   els.couponCodeInput.placeholder = tr('optional');
   els.apiBaseUrl.placeholder = tr('apiBasePlaceholder');
-  els.ga4ApiSecret.placeholder = tr('ga4SecretPlaceholder');
 }
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
@@ -528,8 +532,6 @@ function applyToUI() {
 
   if (runtime?.appConfig) {
     els.apiBaseUrl.value = runtime.appConfig.apiBaseUrl || '';
-    els.ga4MeasurementId.value = runtime.appConfig.analytics?.ga4MeasurementId || '';
-    els.ga4ApiSecret.value = runtime.appConfig.analytics?.ga4ApiSecret || '';
     els.checkoutEarlyBirdUrl.value = runtime.appConfig.checkoutLinks?.earlyBird || '';
     els.checkoutLifetimeUrl.value = runtime.appConfig.checkoutLinks?.lifetime || '';
     els.checkoutAnnualUrl.value = runtime.appConfig.checkoutLinks?.annual || '';
@@ -606,14 +608,15 @@ function updateLicenseUI() {
 
 function updatePurchaseButtons() {
   const links = runtime?.appConfig?.checkoutLinks || {};
+  const hasCheckoutApi = Boolean(runtime?.appConfig?.apiBaseUrl);
   const earlyBirdEndsAt = runtime?.appConfig?.earlyBirdEndsAt || null;
   const earlyBirdExpired = isEarlyBirdExpired(earlyBirdEndsAt);
 
   if (earlyBirdExpired) {
     if (els.btnBuyEarlyBird) els.btnBuyEarlyBird.style.display = 'none';
-    if (els.btnBuyAnnual) els.btnBuyAnnual.style.display = 'none';
+    if (els.btnBuyAnnual) els.btnBuyAnnual.style.display = '';
     if (els.btnBuyLifetime) els.btnBuyLifetime.style.display = '';
-    document.querySelector('.purchase-grid')?.classList.add('only-lifetime');
+    document.querySelector('.purchase-grid')?.classList.remove('only-lifetime');
   } else {
     if (els.btnBuyEarlyBird) els.btnBuyEarlyBird.style.display = '';
     if (els.btnBuyAnnual) els.btnBuyAnnual.style.display = '';
@@ -626,7 +629,8 @@ function updatePurchaseButtons() {
     [els.btnBuyAnnual, links.annual]
   ].forEach(([btn, url, forceDisabled]) => {
     if (!btn) return;
-    btn.disabled = !!forceDisabled || !isHttpsUrl(url);
+    const canCreateSession = hasCheckoutApi && !forceDisabled;
+    btn.disabled = !!forceDisabled || (!isHttpsUrl(url) && !canCreateSession);
     btn.title = btn.disabled ? tr('checkoutConfigureTitle') : tr('checkoutOpenTitle');
   });
 
@@ -863,6 +867,7 @@ function attachListeners() {
   els.btnResetStats.addEventListener('click', () => {
     if (confirm(tr('resetStatsConfirm'))) {
       settings.copyCount = 0;
+      settings.copySuccessCount = 0;
       save();
       updateStats();
     }
@@ -907,10 +912,6 @@ function attachListeners() {
       type: 'SAVE_APP_CONFIG',
       appConfig: {
         apiBaseUrl: els.apiBaseUrl.value.trim(),
-        analytics: {
-          ga4MeasurementId: els.ga4MeasurementId.value.trim(),
-          ga4ApiSecret: els.ga4ApiSecret.value.trim()
-        },
         checkoutLinks: {
           earlyBird: els.checkoutEarlyBirdUrl.value.trim(),
           lifetime: els.checkoutLifetimeUrl.value.trim(),
@@ -925,14 +926,18 @@ function attachListeners() {
   });
 }
 
-function openCheckout(plan) {
-  const links = runtime?.appConfig?.checkoutLinks || {};
-  const url = links[plan];
-  if (!isHttpsUrl(url)) {
-    showLicenseMessage(tr('setupCheckoutFirst'), 'error');
+async function openCheckout(plan) {
+  clearLicenseMessage();
+  const result = await chrome.runtime.sendMessage({
+    type: 'CREATE_CHECKOUT',
+    plan,
+    source: 'options'
+  }).catch(() => null);
+  if (!result?.ok || !isHttpsUrl(result.url)) {
+    showLicenseMessage(tr('checkoutUnavailable'), 'error');
     return;
   }
-  chrome.tabs.create({ url });
+  chrome.tabs.create({ url: result.url });
 }
 
 // ─── Section Navigation ───────────────────────────────────────────────────────
@@ -996,9 +1001,15 @@ function renderBlacklist() {
 
 // ─── Stats ────────────────────────────────────────────────────────────────────
 function updateStats() {
-  els.statTotal.textContent = settings.copyCount || 0;
+  els.statTotal.textContent = settings.copySuccessCount || 0;
   els.statSession.textContent = parseInt(sessionStorage.getItem('asp_session_count') || '0');
 }
+
+chrome.storage.onChanged.addListener((changes, areaName) => {
+  if (areaName !== 'sync' || !changes.copySuccessCount) return;
+  settings.copySuccessCount = changes.copySuccessCount.newValue || 0;
+  updateStats();
+});
 
 // ─── Save ─────────────────────────────────────────────────────────────────────
 async function save() {

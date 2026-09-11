@@ -16,6 +16,7 @@ const PRODUCT_DEFINITIONS = [
       launch_limit: 100,
       billing_model: "one_time",
     },
+    benefitEnv: "POLAR_EARLY_BIRD_BENEFIT_ID",
   },
   {
     key: "lifetime",
@@ -29,6 +30,7 @@ const PRODUCT_DEFINITIONS = [
       plan: "lifetime",
       billing_model: "one_time",
     },
+    benefitEnv: "POLAR_LIFETIME_BENEFIT_ID",
   },
   {
     key: "annual_subscription",
@@ -42,6 +44,7 @@ const PRODUCT_DEFINITIONS = [
       plan: "annual_subscription",
       billing_model: "subscription",
     },
+    benefitEnv: "POLAR_ANNUAL_BENEFIT_ID",
   },
 ];
 
@@ -50,6 +53,7 @@ const dryRun = args.has("--dry-run");
 
 loadDotenv(".env");
 loadDotenv(".env.local");
+loadDotenv("scripts/backend/.env");
 
 const accessToken = process.env.POLAR_ACCESS_TOKEN || process.env.POLAR_OAT;
 const server = process.env.POLAR_SERVER || "production";
@@ -83,21 +87,37 @@ for (const definition of PRODUCT_DEFINITIONS) {
       action: "dry-run",
       key: definition.key,
       payload,
+      benefit_id: process.env[definition.benefitEnv] || null,
     });
     continue;
   }
 
   const existing = await findExistingProduct(definition.name);
   if (existing) {
+    const benefitId = requireBenefitId(definition);
+    const benefitIds = new Set((existing.benefits || []).map((benefit) => benefit.id));
+    if (!benefitIds.has(benefitId)) {
+      const updated = await fetchPolar(`/products/${existing.id}/benefits`, {
+        method: "POST",
+        body: JSON.stringify({ benefits: [...benefitIds, benefitId] }),
+      });
+      createdOrExisting.push(formatProduct("updated_benefits", updated));
+      continue;
+    }
     createdOrExisting.push(formatProduct("existing", existing));
     continue;
   }
 
+  const benefitId = requireBenefitId(definition);
   const created = await fetchPolar("/products/", {
     method: "POST",
     body: JSON.stringify(payload),
   });
-  createdOrExisting.push(formatProduct("created", created));
+  const updated = await fetchPolar(`/products/${created.id}/benefits`, {
+    method: "POST",
+    body: JSON.stringify({ benefits: [benefitId] }),
+  });
+  createdOrExisting.push(formatProduct("created", updated));
 }
 
 console.log(JSON.stringify(createdOrExisting, null, 2));
@@ -130,14 +150,38 @@ function buildProductPayload(definition) {
 }
 
 async function findExistingProduct(name) {
+  const query = new URLSearchParams({
+    query: name,
+    limit: "100",
+    is_archived: "false",
+  });
+  if (organizationId) query.set("organization_id", organizationId);
   const products = await fetchPolar(
-    `/products/?${new URLSearchParams({
-      query: name,
-      limit: "100",
-    })}`,
+    `/products/?${query}`,
   );
+  const activeMatches = (products.items || []).filter(
+    (product) => product.name === name && !product.is_archived,
+  );
+  const metadataMatches = activeMatches.filter(
+    (product) => product.metadata?.app === "autoselect_pro",
+  );
+  const matches = metadataMatches.length > 0 ? metadataMatches : activeMatches;
+  if (matches.length > 1) {
+    throw new Error(
+      `Multiple active Polar products match ${JSON.stringify(name)}. Archive duplicates before rerunning this script.`,
+    );
+  }
+  return matches[0] || null;
+}
 
-  return products.items?.find((product) => product.name === name) || null;
+function requireBenefitId(definition) {
+  const benefitId = String(process.env[definition.benefitEnv] || "").trim();
+  if (!benefitId) {
+    throw new Error(
+      `Missing ${definition.benefitEnv}. Refusing to create or repair an unlicensed product.`,
+    );
+  }
+  return benefitId;
 }
 
 async function fetchPolar(path, init = {}) {
@@ -168,6 +212,9 @@ function formatProduct(action, product) {
     id: product.id,
     name: product.name,
     visibility: product.visibility,
+    organization_id: product.organization_id,
+    is_archived: product.is_archived,
+    benefits: product.benefits?.map((benefit) => benefit.id),
     recurring_interval: product.recurring_interval,
     prices: product.prices?.map((price) => ({
       id: price.id,

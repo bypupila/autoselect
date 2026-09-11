@@ -8,9 +8,11 @@ This folder contains the operational script used to create the launch products f
 - `AutoSelect Pro - Licencia de por Vida (Lifetime)`: one-time, USD 19.99.
 - `AutoSelect Pro - Suscripción Anual`: yearly subscription, USD 12.00/year.
 
+La organización fuente de verdad es `AutoSelect Pro — BY PUPILA` (`autoselect-pro-by-pupila`, ID `53ce1e6a-b45b-4353-bae0-12a06500b087`). Sus tres productos activos tienen el beneficio `license_keys`; no se debe crear otra organización ni mezclar los productos históricos de `BY PUPILA`.
+
 ## Required credentials
 
-Create an Organization Access Token in Polar with `products:read` and `products:write` scopes.
+For the production backend, use an Organization Access Token scoped to `products:read`, `checkouts:write`, `license_keys:read` and `license_keys:write`. The catalog-management script needs a separate elevated token with `products:write` and the required benefit scopes; never reuse that elevated token in the runtime.
 
 Set it in the shell before running:
 
@@ -24,6 +26,9 @@ Optional variables:
 export POLAR_SERVER="sandbox" # Defaults to production.
 export POLAR_PRODUCT_VISIBILITY="public" # public, private, or draft.
 export POLAR_ORGANIZATION_ID="..." # Optional when the token is scoped to one organization.
+export POLAR_EARLY_BIRD_BENEFIT_ID="..."
+export POLAR_LIFETIME_BENEFIT_ID="..."
+export POLAR_ANNUAL_BENEFIT_ID="..."
 ```
 
 ## Commands
@@ -40,4 +45,4 @@ Create missing products:
 node scripts/create-polar-products.mjs
 ```
 
-The script searches by exact product name first, so reruns do not create duplicate products when the original product still exists.
+The script matches active products by exact name and `metadata.app=autoselect_pro`, refuses to continue when multiple active duplicates exist, and attaches the corresponding License Keys benefit after creation or repair. Archived duplicates are ignored and are never selected for a new checkout.

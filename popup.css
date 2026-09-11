@@ -377,6 +377,21 @@ body {
   color: #86efac;
 }
 
+.plan-action-btn.lifetime {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.28), rgba(16, 185, 129, 0.12));
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #d1fae5;
+}
+
+.plan-action-btn.activate {
+  grid-column: 1 / -1;
+  min-height: 32px;
+  background: transparent;
+  border-color: var(--border);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
 .plan-action-btn.manage {
   grid-column: 1 / -1;
 }

@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@polar-sh/express": "^0.6.6",
-    "body-parser": "1.20.6",
+    "body-parser": "1.20.9",
     "express": "^4.21.2",
     "pg": "^8.13.1",
     "qs": "6.15.3",
